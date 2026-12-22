@@ -12,6 +12,11 @@ name: monitor
 #
 # NOTE: GitHub throttles scheduled runs on this repo to a handful per day,
 # so detection latency here can be hours — backstop, not pager.
+#
+# GitHub disables a scheduled workflow after 60 days with no repository
+# activity (this one sat disabled from 2026-09-25 to 2026-12-22). The
+# keepalive job re-enables it through the API on every scheduled run, which
+# resets that clock without pushing commits.
 
 on:
   schedule:
@@ -152,3 +157,25 @@ jobs:
             echo "recovery notice delivered"
           fi
           exit 0
+
+  keepalive:
+    name: keep the schedule enabled
+    # Scheduled runs only. Separate from the probe so it still runs when
+    # /health is red, and so only this job's token can write to Actions.
+    if: ${{ github.event_name == 'schedule' }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write # PUT .../workflows/{id}/enable
+    steps:
+      - name: Re-enable this workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Enabling an already-active workflow is a no-op apart from
+          # resetting GitHub's 60-day inactivity clock. A failure here must
+          # not turn the monitor red, so it only warns.
+          if gh api -X PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/monitor.yml/enable"; then
+            echo "monitor.yml re-enabled"
+          else
+            echo "::warning::could not re-enable monitor.yml; GitHub may pause the schedule after 60 quiet days"
+          fi
